@@ -229,8 +229,8 @@
     document.getElementById('internalDebugVersionLabel').hidden = APP_RELEASE_LEVEL !== 'internal';
 
     // Global version date variable (format: vYear.Month.Day)
-    const GLOBAL_VERSION_DATE = "v2026.11.27";
-    const GLOBAL_VERSION_LAST_MODIFIED = "2026-11-27 15:06:00";
+    const GLOBAL_VERSION_DATE = "v2026.12.31";
+    const GLOBAL_VERSION_LAST_MODIFIED = "2026-12-31 19:23:00";
 
     // Set version date
     function setVersionDate()
@@ -2340,7 +2340,7 @@
         // 使用串口连接的函数
         connectionFunctions = `
 // 通过本次运行所选的 USB 串口、蓝牙串口或 BLE 发送
-async function serialRequest(command, timeout = 5000, isRest = false, expectedResponse = null, bypassStopCheck = false) {
+async function serialRequest(command, timeout = 5000, responseMode = false, expectedResponse = null, bypassStopCheck = false) {
   if (!bypassStopCheck) {
     checkStopExecution();
   }
@@ -2392,8 +2392,14 @@ async function serialRequest(command, timeout = 5000, isRest = false, expectedRe
       logSentCommand(command);
     }
     
+    if (responseMode === 'bluetoothAck' && webRequest.waitsForBluetoothAck) {
+      const response = await sendBluetoothWithAck(runSerialWriter, dataToSend, command, timeout);
+      if (showSentCommands && typeof logCommandResponse === 'function') logCommandResponse(response);
+      return response;
+    }
+
     // 发送命令
-    await runSerialWriter.write(dataToSend);
+    await writeProgramCommand(runSerialWriter, dataToSend, command);
     
     // 检查是否为查询关节角度命令
     if (command === 'j') {
@@ -2732,7 +2738,8 @@ async function waitForGeneralSerialResponse(command, timeout = 1000) {
   });
 }
 
-const webRequest = serialRequest;`;
+const webRequest = serialRequest;
+webRequest.waitsForBluetoothAck = runSerialWriter.isBle || !hasActiveUsbSerialConnection();`;
 
         restCommand = 'await serialRequest("d", 5000, true);';
         closeConnectionCall = 'await closeConnection();';
@@ -2871,7 +2878,7 @@ async function closeConnection() {
       code = escapeScriptTag(code);
       connectionFunctions = escapeScriptTag(connectionFunctions);
       const runCodePrefix = "function asyncLog(message) {\n  return new Promise((resolve) => {\n    console.log(message);\n    setTimeout(resolve, 0);\n  });\n}\n\nfunction checkStopExecution() {\n  if (stopExecution) {\n    throw new Error(getText(\"programExecutionStoppedByUser\"));\n  }\n}\n\nfunction checkStopExecutionInLoop() {\n  if (stopExecution) {\n    throw new Error(getText(\"programExecutionStoppedByUser\"));\n  }\n  return new Promise(resolve => setTimeout(resolve, 0));\n}\n\n" + connectionFunctions + "\n\nwindow.__isSerialMode = useSerial;\nwindow.webRequest = webRequest;\n\n(async function () {\n  try {\n    checkStopExecution();\n\n";
-      const runCodeSuffix = "\n    checkStopExecution();\n    // 等待最后一个动作的冷却时间结束\n    if (typeof window !== 'undefined' && window.__motionBusyUntil) {\n      const __now = Date.now();\n      const __remainingCooldown = window.__motionBusyUntil - __now;\n      if (__remainingCooldown > 0) {\n        if (showDebug) console.log('Waiting for final action cooldown: ' + __remainingCooldown + 'ms');\n        await new Promise(resolve => setTimeout(resolve, __remainingCooldown));\n      }\n    }\n    await asyncLog(getText(\"programEndingRestCommand\"));\n    " + restCommand + "\n  } catch (e) {\n    if (e.message === \"\u7a0b\u5e8f\u6267\u884c\u88ab\u7528\u6237\u505c\u6b62\") {\n      await asyncLog(getText(\"programExecutionStopped\"));\n      try {\n        await asyncLog(getText(\"programEndingRestCommand\"));\n        " + (useSerial ? 'await serialRequest("d", 5000, true, null, true);' : 'await webRequest("d", 5000, true, null, true);') + "\n        if (showDebug) console.log(\"Rest command sent successfully\");\n      } catch (restError) {\n        console.error(getText(\"restCommandFailed\") + restError.message);\n      }\n    } else {\n      console.error(getText(\"programExecutionError\") + \":\", e.message);\n      console.error(getText(\"restCommandFailed\") + e.message);\n    }\n  }\n  " + closeConnectionCall + "\n  console.log(getText(\"taskEnded\"));\n})().catch((e) => {\n  if (e.message !== \"\u7a0b\u5e8f\u6267\u884c\u88ab\u7528\u6237\u505c\u6b62\") {\n    console.error(getText(\"networkRequestError\") + \": \" + e.message);\n    alert(getText(\"networkRequestError\") + \": \" + e.message);\n  }\n}).finally(() => {\n  window.webRequest = previousWebRequest;\n  window.__isSerialMode = previousSerialMode;\n  if (showDebug) console.log(getText(\"programExecutionCompletedResetState\"));\n  isProgramRunning = false;\n  stopExecution = false;\n  var stopBtn = document.getElementById('stopCodeBtn');\n  if (stopBtn) { stopBtn.style.display = 'none'; stopBtn.style.backgroundColor = ''; stopBtn.style.color = ''; }\n  var runBtn = document.querySelector('button[onclick=\"runCode()\"]');\n  if (runBtn) runBtn.style.display = 'inline-block';\n  if (typeof clearConsoleInput === 'function') clearConsoleInput();\n  if (showDebug) console.log(getText(\"programExecutionCompleted\"));\n});\n";
+      const runCodeSuffix = "\n    checkStopExecution();\n    // 等待最后一个动作的冷却时间结束\n    if (typeof window !== 'undefined' && window.__motionBusyUntil) {\n      const __now = Date.now();\n      const __remainingCooldown = window.__motionBusyUntil - __now;\n      if (__remainingCooldown > 0) {\n        if (showDebug) console.log('Waiting for final action cooldown: ' + __remainingCooldown + 'ms');\n        await new Promise(resolve => setTimeout(resolve, __remainingCooldown));\n      }\n    }\n    await asyncLog(getText(\"programEndingRestCommand\"));\n    " + restCommand + "\n  } catch (e) {\n    if (e.message === getText(\"programExecutionStoppedByUser\")) {\n      await asyncLog(getText(\"programExecutionStopped\"));\n      try {\n        await asyncLog(getText(\"programEndingRestCommand\"));\n        " + (useSerial ? 'await serialRequest("d", 5000, true, null, true);' : 'await webRequest("d", 5000, true, null, true);') + "\n        if (showDebug) console.log(\"Rest command sent successfully\");\n      } catch (restError) {\n        console.error(getText(\"restCommandFailed\") + restError.message);\n      }\n    } else {\n      console.error(getText(\"programExecutionError\") + \":\", e.message);\n      console.error(getText(\"restCommandFailed\") + e.message);\n    }\n  }\n  " + closeConnectionCall + "\n  console.log(getText(\"taskEnded\"));\n})().catch((e) => {\n  if (e.message !== getText(\"programExecutionStoppedByUser\")) {\n    console.error(getText(\"networkRequestError\") + \": \" + e.message);\n    alert(getText(\"networkRequestError\") + \": \" + e.message);\n  }\n}).finally(() => {\n  window.webRequest = previousWebRequest;\n  window.__isSerialMode = previousSerialMode;\n  if (showDebug) console.log(getText(\"programExecutionCompletedResetState\"));\n  isProgramRunning = false;\n  stopExecution = false;\n  var stopBtn = document.getElementById('stopCodeBtn');\n  if (stopBtn) { stopBtn.style.display = 'none'; stopBtn.style.backgroundColor = ''; stopBtn.style.color = ''; }\n  var runBtn = document.querySelector('button[onclick=\"runCode()\"]');\n  if (runBtn) runBtn.style.display = 'inline-block';\n  if (typeof clearConsoleInput === 'function') clearConsoleInput();\n  if (showDebug) console.log(getText(\"programExecutionCompleted\"));\n});\n";
       // 对完整拼接结果再转义一次，防止“script 结束标签”字面量混入导致 eval 或解析异常
       let runCodeBlock = escapeScriptTag(runCodePrefix + code + runCodeSuffix);
       // 将智能引号等易导致 Invalid or unexpected token 的字符规范为 ASCII
@@ -3653,6 +3660,7 @@ async function closeConnection() {
 
     function clearConsole()
     {
+      bluetoothCommandLog.length = 0;
       const el = document.getElementById('consoleLog');
       if (el) el.innerHTML = '';
     }
@@ -3738,6 +3746,10 @@ async function closeConnection() {
           serialLogContent = '// Serial log element not found';
         }
 
+        // Include timing even when the live console's Verbose option is off.
+        const bluetoothTiming = bluetoothCommandLog.length
+          ? '\n## Bluetooth Command Timing\n```\n' + bluetoothCommandLog.join('\n') + '\n```\n'
+          : '';
         // 生成Markdown格式的日志
         const logContent = `# Debug Log - ${now.toLocaleString()}
 
@@ -3756,7 +3768,7 @@ ${consoleLogContent}
 ${serialLogContent}
 \`\`\`
 
----
+${bluetoothTiming}---
 Generated at: ${now.toISOString()}
 `;
 
@@ -5999,11 +6011,13 @@ RULE: DO NOT insert rest command "d" between actions unless user explicitly asks
       let queue = Promise.resolve();
       return {
         isBle: true,
-        write(data)
+        write(data, beforeWrite)
         {
           const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
           const run = queue.catch(() => {}).then(async () =>
           {
+            // Timestamp the first GATT write after earlier writes have drained.
+            if (beforeWrite) beforeWrite();
             const chunkSize = 20;
             for (let offset = 0; offset < bytes.length; offset += chunkSize)
             {
@@ -6744,6 +6758,121 @@ RULE: DO NOT insert rest command "d" between actions unless user explicitly asks
       }
     }
 
+    // Block commands run sequentially. Keep the pending reply independent of serialBuffer
+    // so trimming the monitor history cannot lose a token or reuse an old one.
+    let pendingBluetoothAck = null;
+    const bluetoothCommandLog = [];
+
+    function recordBluetoothTiming(event, command)
+    {
+      if (bluetoothCommandLog.length >= 2000) bluetoothCommandLog.splice(0, 500);
+      bluetoothCommandLog.push(getFormattedTimestamp() + ' ' + event + ' ' + command.trim().replace(/[\r\n]+/g, ' ').slice(0, 100));
+    }
+
+    function writeProgramCommand(target, bytes, command, onStart)
+    {
+      if (!target.isBle && hasActiveUsbSerialConnection()) return target.write(bytes);
+      const start = () =>
+      {
+        if (onStart) onStart();
+        recordBluetoothTiming('TX', command);
+      };
+      if (target.isBle) return target.write(bytes, start);
+      start();
+      return target.write(bytes);
+    }
+
+    class BluetoothAckError extends Error
+    {
+      name = 'BluetoothAckError';
+    }
+
+    async function sendBluetoothWithAck(target, bytes, command, timeout)
+    {
+      const token = command.startsWith('bytes:') ? String.fromCharCode(bytes[0]) : command.trimStart().charAt(0);
+      const requestedSkill = token === 'k' ? command.trim().slice(1).trim().split(/\s+/)[0] : '';
+      let bridge = null;
+      const queueMacro = /^(?:kqStep(?:Half)?|kqDance|kqScoot|kqFrontScoot|kqBiped|ktriCat)(?:\s|$)/i.test(command.trim());
+      let remaining = queueMacro ? 2 : 1;
+      const deadline = Date.now() + timeout;
+      const reply = [];
+      let skipPartial = false;
+      let writeDone = false;
+      let timer;
+      const pending = {
+        writer: target,
+        receive(lines)
+        {
+          for (const line of lines)
+          {
+            if (remaining === 0) break;
+            if (skipPartial)
+            {
+              skipPartial = false;
+              continue;
+            }
+            reply.push(line);
+            const value = line.trim();
+            // Quaddle announces an automatically inserted pose transition, then
+            // emits its own k before running the requested skill (reaction.h).
+            if (token === 'k' && (value === 'sit2up' || value === 'hds2up') && value !== requestedSkill)
+            {
+              bridge = value;
+              continue;
+            }
+            if (value !== token) continue;
+            if (bridge)
+            {
+              recordBluetoothTiming('SKIP k (' + bridge + ')', command);
+              bridge = null;
+              continue;
+            }
+            remaining--;
+            recordBluetoothTiming((remaining ? 'INTERMEDIATE ' : 'ACK ') + token, command);
+            if (remaining === 0)
+            {
+              pending.check();
+              break;
+            }
+          }
+        }
+      };
+      try
+      {
+        return await new Promise((resolve, reject) =>
+        {
+          function check()
+          {
+            if (stopExecution) reject(new BluetoothAckError(getText('programExecutionStoppedByUser')));
+            else if (writer !== target || !(target.isBle ? hasActiveBleConnection() : hasActiveSerialConnection()))
+              reject(new BluetoothAckError(getText('serialNotConnected')));
+            else if (writeDone && remaining === 0) resolve(reply.join('\n'));
+            else if (Date.now() >= deadline) reject(new BluetoothAckError(getText('commandTimeout') + ' (' + token + ')'));
+          }
+
+          // A notification can precede the write promise. Watch for disconnects
+          // and timeouts even while the operating system is still writing.
+          pending.check = check;
+          timer = setInterval(check, 50);
+          writeProgramCommand(target, bytes, command, () =>
+          {
+            if (timer === null || writer !== target) throw new BluetoothAckError(getText('serialNotConnected'));
+            skipPartial = serialBufferText.length > 0;
+            pendingBluetoothAck = pending;
+          }).then(() =>
+          {
+            writeDone = true;
+            if (pendingBluetoothAck === pending) check();
+          }, reject);
+        });
+      } finally
+      {
+        clearInterval(timer);
+        timer = null;
+        if (pendingBluetoothAck === pending) pendingBluetoothAck = null;
+      }
+    }
+
     // Shared by the USB read loop and the BLE notification path.
     function ingestSerialChunk(text)
     {
@@ -6756,6 +6885,7 @@ RULE: DO NOT insert rest command "d" between actions unless user explicitly asks
           // 提取每一行的到达时间戳，解决 Console 时间戳先于串口显示的问题
           const nowTs = getFormattedTimestamp();
           const lines = chunkText ? chunkText.split('\n').filter(l => l.length > 0) : [];
+          if (pendingBluetoothAck && pendingBluetoothAck.writer === writer) pendingBluetoothAck.receive(lines);
           const lineTimestamps = lines.map(() => nowTs);
           // 保留未完整的一行到下一次
           serialBufferText = lastBreak >= 0 ? normalizedBuffer.substring(lastBreak + 1) : serialBufferText;

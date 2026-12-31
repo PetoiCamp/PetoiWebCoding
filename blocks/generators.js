@@ -20,6 +20,9 @@ const ACROBATIC_MOVES_TIMEOUT = TIMEOUT_CONFIG.COMMAND.ACROBATIC_MOVES_TIMEOUT; 
 const JOINT_QUERY_TIMEOUT = TIMEOUT_CONFIG.COMMAND.JOINT_QUERY_TIMEOUT; // Joint query timeout
 const BEHAVIOR_COMMAND_TIMEOUT = TIMEOUT_CONFIG.COMMAND.COMPLEX_ACTION_TIMEOUT; // One-shot behavior timeout
 
+// Bluetooth waits inside webRequest. Only the legacy serial path needs a second read.
+const needsSerialTokenWait = "!webRequest.waitsForBluetoothAck && (typeof window === 'undefined' || (window.__isSerialMode ?? !window.petoiClient)) && typeof waitForSerialTokenLine === 'function'";
+
 Blockly.JavaScript.forBlock["gait"] = function (block) {
     const cmd = block.getFieldValue("COMMAND");
     const delay = block.getFieldValue("DELAY");
@@ -31,9 +34,9 @@ await (async function() {
   const __from = (typeof serialBuffer === 'string')
     ? serialBuffer.length
     : ((typeof window !== 'undefined' && typeof window.serialBuffer === 'string') ? window.serialBuffer.length : undefined);
-  await webRequest("${cmd}", 20000, true);
+  await webRequest("${cmd}", 20000, 'bluetoothAck');
   // Wait for completion signal in serial mode: gait commands usually use 'k' as completion marker
-  if ((typeof window === 'undefined' || (window.__isSerialMode ?? !window.petoiClient)) && typeof waitForSerialTokenLine === 'function') {
+  if (${needsSerialTokenWait}) {
     await waitForSerialTokenLine('k', 20000, __from);
   }
   // Record token received time (WiFi: webRequest resolves after receiving k; Serial: waitForSerialTokenLine returned)
@@ -70,9 +73,9 @@ await (async function() {
   const __from = (typeof serialBuffer === 'string')
     ? serialBuffer.length
     : ((typeof window !== 'undefined' && typeof window.serialBuffer === 'string') ? window.serialBuffer.length : undefined);
-  await webRequest("${cmd}", 10000, true);
+  await webRequest("${cmd}", 10000, 'bluetoothAck');
   // Wait for completion signal in serial mode: 'k...' returns 'k'; 'd' (rest) returns 'd'
-  if ((typeof window === 'undefined' || (window.__isSerialMode ?? !window.petoiClient)) && typeof waitForSerialTokenLine === 'function') {
+  if (${needsSerialTokenWait}) {
     const _tok = '${cmd}'.charAt(0);
     await waitForSerialTokenLine(_tok, 15000, __from);
   }
@@ -131,15 +134,16 @@ Blockly.JavaScript.forBlock["play_tone_list"] = function (block) {
           window.__lastSerialStartIndex = __sb.length;
         }
         try {
-            const result = await webRequest("${command}", 15000, true);
+            const result = await webRequest("${command}", 15000, 'bluetoothAck');
         } catch (error) {
+            if (error.name === 'BluetoothAckError') throw error;
             console.error(getText("debugToneListSendFailed"), error);
             // If byte array sending fails, try sending notes one by one
             ${generateFallbackNotes(tones)}
         }
     `) + '\n';
     // Serial mode: wait for serial to return 'B' (tone list complete) before starting delay timer
-    code += `if ((typeof window === 'undefined' || (window.__isSerialMode ?? !window.petoiClient)) && typeof waitForSerialTokenLine === 'function') {
+    code += `if (${needsSerialTokenWait}) {
   const __from = (typeof window !== 'undefined' && typeof window.__lastSerialStartIndex === 'number') ? window.__lastSerialStartIndex : undefined;
   await waitForSerialTokenLine('B', 15000, __from);
   if (typeof window !== 'undefined') window.__lastSerialStartIndex = null;
@@ -173,7 +177,7 @@ function generateFallbackNotes(tones) {
     for (let i = 0; i < tones.length; i += 2) {
         const tone = parseInt(tones[i]) || 0;
         const duration = parseInt(tones[i + 1]) || 4;
-        fallbackCode += `await webRequest("b ${tone} ${duration}", 5000, true);
+        fallbackCode += `await webRequest("b ${tone} ${duration}", 5000, 'bluetoothAck');
             `;
     }
     return fallbackCode;
@@ -191,8 +195,8 @@ await (async function() {
   const __from = (typeof serialBuffer === 'string')
     ? serialBuffer.length
     : ((typeof window !== 'undefined' && typeof window.serialBuffer === 'string') ? window.serialBuffer.length : undefined);
-  await webRequest("${cmd}", ${ACROBATIC_MOVES_TIMEOUT}, true);
-  if ((typeof window === 'undefined' || (window.__isSerialMode ?? !window.petoiClient)) && typeof waitForSerialTokenLine === 'function') {
+  await webRequest("${cmd}", ${ACROBATIC_MOVES_TIMEOUT}, 'bluetoothAck');
+  if (${needsSerialTokenWait}) {
     await waitForSerialTokenLine('k', ${ACROBATIC_MOVES_TIMEOUT}, __from);
   }
   if (typeof window !== 'undefined') window.__lastTokenReceivedAt = Date.now();
@@ -228,8 +232,8 @@ await (async function() {
   const __from = (typeof serialBuffer === 'string')
     ? serialBuffer.length
     : ((typeof window !== 'undefined' && typeof window.serialBuffer === 'string') ? window.serialBuffer.length : undefined);
-  await webRequest("${cmd}", ${BEHAVIOR_COMMAND_TIMEOUT}, true);
-  if ((typeof window === 'undefined' || (window.__isSerialMode ?? !window.petoiClient)) && typeof waitForSerialTokenLine === 'function') {
+  await webRequest("${cmd}", ${BEHAVIOR_COMMAND_TIMEOUT}, 'bluetoothAck');
+  if (${needsSerialTokenWait}) {
     const _tok = '${cmd}'.charAt(0);
     await waitForSerialTokenLine(_tok, ${BEHAVIOR_COMMAND_TIMEOUT}, __from);
   }
@@ -311,11 +315,11 @@ Blockly.JavaScript.forBlock["send_custom_command"] = function (block) {
           : ((typeof window.serialBuffer === 'string') ? window.serialBuffer : '');
         window.__lastSerialStartIndex = __sb.length;
       }
-      const result = await webRequest(${command}, ${LONG_COMMAND_TIMEOUT}, true);
+      const result = await webRequest(${command}, ${LONG_COMMAND_TIMEOUT}, 'bluetoothAck');
     `) + '\n';
     // If custom command starts with 'm'/'k'/'d', wait for the completion marker in serial mode.
     // Quaddle queue macros echo one intermediate 'k' and one final 'k', so only the second one completes the macro.
-    code += `if ((typeof window === 'undefined' || (window.__isSerialMode ?? !window.petoiClient)) && typeof waitForSerialTokenLine === 'function') { try {
+    code += `if (${needsSerialTokenWait}) { try {
   const _c = ${command}; 
   const _t = (typeof _c === 'string' && _c.length>0) ? _c[0] : null; 
   if (_t && ('mkd'.includes(_t))) { 
@@ -400,10 +404,10 @@ Blockly.JavaScript.forBlock["play_melody"] = function (block) {
           : ((typeof window.serialBuffer === 'string') ? window.serialBuffer : '');
         window.__lastSerialStartIndex = __sb.length;
       }
-      const result = await webRequest("${encodeCmd}", ${LONG_COMMAND_TIMEOUT}, true, "${displayCmd}");
+      const result = await webRequest("${encodeCmd}", ${LONG_COMMAND_TIMEOUT}, 'bluetoothAck', "${displayCmd}");
     `) + '\n';
     // Serial mode: wait for serial to return 'B' (melody complete) before starting delay timer
-    code += `if ((typeof window === 'undefined' || (window.__isSerialMode ?? !window.petoiClient)) && typeof waitForSerialTokenLine === 'function') {
+    code += `if (${needsSerialTokenWait}) {
   const __from = (typeof window !== 'undefined' && typeof window.__lastSerialStartIndex === 'number') ? window.__lastSerialStartIndex : undefined;
   await waitForSerialTokenLine('B', ${LONG_COMMAND_TIMEOUT}, __from); 
   if (typeof window !== 'undefined') window.__lastSerialStartIndex = null;
@@ -442,8 +446,8 @@ checkStopExecution();
 await (async function() {
   const command = await encodeMoveCommand("${token}", ${variableText});
   const __from = (typeof serialBuffer === 'string') ? serialBuffer.length : ((typeof window !== 'undefined' && typeof window.serialBuffer === 'string') ? window.serialBuffer.length : undefined);
-  await webRequest(command, ${COMMAND_TIMEOUT_MAX}, true);
-  if ((typeof window === 'undefined' || (window.__isSerialMode ?? !window.petoiClient)) && typeof waitForSerialTokenLine === 'function') {
+  await webRequest(command, ${COMMAND_TIMEOUT_MAX}, 'bluetoothAck');
+  if (${needsSerialTokenWait}) {
     await waitForSerialTokenLine('m', 15000, __from);
   }
   return true;
@@ -484,8 +488,8 @@ checkStopExecution();
 await (async function() {
   const command = await encodeMoveCommand("${token}", ${variableText});
   const __from = (typeof serialBuffer === 'string') ? serialBuffer.length : ((typeof window !== 'undefined' && typeof window.serialBuffer === 'string') ? window.serialBuffer.length : undefined);
-  await webRequest(command, ${COMMAND_TIMEOUT_MAX}, true);
-  if ((typeof window === 'undefined' || (window.__isSerialMode ?? !window.petoiClient)) && typeof waitForSerialTokenLine === 'function') {
+  await webRequest(command, ${COMMAND_TIMEOUT_MAX}, 'bluetoothAck');
+  if (${needsSerialTokenWait}) {
     await waitForSerialTokenLine('i', 30000, __from);
   }
   return true;
@@ -536,7 +540,7 @@ javascript.javascriptGenerator.forBlock["set_joints_angle_sim_raw"] = function (
         const delay = block.getFieldValue("DELAY");
         const delayMs = Math.ceil(delay * 1000);
         const command = encodeCommand(token, angleParams);
-        let code = wrapAsyncOperation(`const result = await webRequest("${command}", 30000, true);`) + '\n';
+        let code = wrapAsyncOperation(`const result = await webRequest("${command}", 30000, 'bluetoothAck');`) + '\n';
         if (delayMs > 0) {
             // For long delays, check stop flag in segments
             if (delayMs > 100) {
@@ -577,8 +581,8 @@ checkStopExecution();
 await (async function() {
   const command = await encodeMoveCommand("${token}", ${variableText});
   const __from = (typeof serialBuffer === 'string') ? serialBuffer.length : ((typeof window !== 'undefined' && typeof window.serialBuffer === 'string') ? window.serialBuffer.length : undefined);
-  await webRequest(command, ${COMMAND_TIMEOUT_MAX}, true);
-  if ((typeof window === 'undefined' || (window.__isSerialMode ?? !window.petoiClient)) && typeof waitForSerialTokenLine === 'function') {
+  await webRequest(command, ${COMMAND_TIMEOUT_MAX}, 'bluetoothAck');
+  if (${needsSerialTokenWait}) {
     await waitForSerialTokenLine('m', 15000, __from);
   }
   return true;
@@ -670,8 +674,8 @@ await (async function() {
   const __from = (typeof serialBuffer === 'string')
     ? serialBuffer.length
     : ((typeof window !== 'undefined' && typeof window.serialBuffer === 'string') ? window.serialBuffer.length : undefined);
-  await webRequest("${cmd}", ${LONG_COMMAND_TIMEOUT}, true);
-  if ((typeof window === 'undefined' || (window.__isSerialMode ?? !window.petoiClient)) && typeof waitForSerialTokenLine === 'function') {
+  await webRequest("${cmd}", ${LONG_COMMAND_TIMEOUT}, 'bluetoothAck');
+  if (${needsSerialTokenWait}) {
     const _tok = '${cmd}'.charAt(0);
     await waitForSerialTokenLine(_tok, ${LONG_COMMAND_TIMEOUT}, __from);
   }
@@ -720,10 +724,10 @@ javascript.javascriptGenerator.forBlock["action_skill_file"] = function (
           : ((typeof window.serialBuffer === 'string') ? window.serialBuffer : '');
         window.__lastSerialStartIndex = __sb.length;
       }
-      const result = await webRequest("${cmd}", ${LONG_COMMAND_TIMEOUT}, true);
+      const result = await webRequest("${cmd}", ${LONG_COMMAND_TIMEOUT}, 'bluetoothAck');
     `) + '\n';
     // Serial mode: wait for corresponding completion marker based on skill file token type
-    code += `if ((typeof window === 'undefined' || (window.__isSerialMode ?? !window.petoiClient)) && typeof waitForSerialTokenLine === 'function') {
+    code += `if (${needsSerialTokenWait}) {
   const __from = (typeof window !== 'undefined' && typeof window.__lastSerialStartIndex === 'number') ? window.__lastSerialStartIndex : undefined;
   await waitForSerialTokenLine('${token}', ${LONG_COMMAND_TIMEOUT}, __from); 
   if (typeof window !== 'undefined') window.__lastSerialStartIndex = null;
@@ -1713,8 +1717,11 @@ function mockwebRequest(ip, command, returnResult = false) {
 Blockly.JavaScript.forBlock["controls_repeat_ext"] = function(block) {
     const repeats = Blockly.JavaScript.valueToCode(block, 'TIMES', Blockly.JavaScript.ORDER_ATOMIC) || '0';
     const branch = Blockly.JavaScript.statementToCode(block, 'DO');
+    const loopVar = Blockly.JavaScript.nameDB_.getDistinctName(
+        'count', Blockly.Names.NameType.VARIABLE
+    );
     const code = `
-for (let i = 0; i < ${repeats}; i++) {
+for (let ${loopVar} = 0; ${loopVar} < ${repeats}; ${loopVar}++) {
   await checkStopExecutionInLoop();
   ${branch}
 }`;
